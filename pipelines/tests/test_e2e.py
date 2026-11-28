@@ -5,10 +5,12 @@ import subprocess
 import types
 import urllib.request
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import boto3
 import duckdb
+import pandas as pd
 import psycopg
 import pytest
 from moto import mock_aws
@@ -53,6 +55,34 @@ def renamed_price(workbook, tmp_path_factory):
                 data = data.replace(b"<t>Price</t>", b"<t>UnitPrice</t>")
             target.writestr(item, data)
     return path
+
+
+def text_dates(source, target, garble=None):
+    pattern = re.compile(rb'<c r="E(\d+)" s="1"><v>([0-9.]+)</v></c>')
+
+    def as_text(match):
+        stamp = datetime(1899, 12, 30) + timedelta(days=float(match.group(2)))
+        stamp = (stamp + timedelta(seconds=30)).replace(second=0, microsecond=0)
+        text = b"not a date" if match.group(1) == garble else stamp.strftime("%d/%m/%Y %H:%M").encode()
+        return b'<c r="E%s" t="inlineStr"><is><t>%s</t></is></c>' % (match.group(1), text)
+
+    with zipfile.ZipFile(source) as zin, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item)
+            if item.filename.startswith("xl/worksheets/sheet"):
+                data = pattern.sub(as_text, data)
+            zout.writestr(item, data)
+    return target
+
+
+@pytest.fixture(scope="session")
+def day_first_text(workbook, tmp_path_factory):
+    return text_dates(workbook, tmp_path_factory.mktemp("text") / "online_retail_II.xlsx")
+
+
+@pytest.fixture(scope="session")
+def unparseable_date(workbook, tmp_path_factory):
+    return text_dates(workbook, tmp_path_factory.mktemp("garbled") / "online_retail_II.xlsx", garble=b"7")
 
 
 @pytest.fixture(scope="session")
@@ -121,6 +151,33 @@ def test_a_clean_run_publishes_loads_and_records_the_input(lab, workbook, tmp_pa
     assert (rows, round(float(total), 2)) == (1018816, 18927435.65)
     assert table()[0] == 1018816
     assert ledger() == [("succeeded", None, None, version, sha256(workbook), 1067371, 1018816, 1018816)]
+
+
+def test_day_first_text_dates_load_the_same_rows_as_date_cells(lab, workbook, day_first_text, tmp_path):
+    upload(lab, day_first_text)
+    assert invoke("text") == {"cleaned": 1018816, "loaded": 1018816}
+    query = f"select * from read_parquet('{published(lab, tmp_path)}') order by all"
+    text_rows = duckdb.sql(query).fetchall()
+    upload(lab, workbook)
+    assert invoke("dates") == {"cleaned": 1018816, "loaded": 1018816}
+    assert text_rows == duckdb.sql(query).fetchall()
+
+
+def test_an_unparseable_date_fails_the_input_contract_and_keeps_the_previous_outputs(lab, unparseable_date):
+    seed_previous_run(lab)
+    upload(lab, unparseable_date)
+    with pytest.raises(contract.ContractError, match="rule=type:timestamp column=InvoiceDate"):
+        invoke("garbled")
+    assert lab.get_object(Bucket=BUCKET, Key=OUTPUT_KEY)["Body"].read() == b"previous"
+    assert table() == (1, "previous")
+    [(status, step, *_rest)] = ledger()
+    assert (status, step) == ("failed", "input_contract")
+
+
+def test_day_first_text_is_read_as_day_first():
+    column = pd.Series(["01/12/2009 07:45", "13/12/2009 07:45", datetime(2010, 1, 2, 3, 4)], dtype=object)
+    expected = [pd.Timestamp("2009-12-01 07:45"), pd.Timestamp("2009-12-13 07:45"), pd.Timestamp("2010-01-02 03:04")]
+    assert list(etl.as_timestamps(column)) == expected
 
 
 def test_a_renamed_column_fails_the_input_contract_and_keeps_the_previous_outputs(lab, renamed_price):
