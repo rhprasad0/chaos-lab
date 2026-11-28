@@ -18,6 +18,7 @@ import contract
 HERE = Path(__file__).parent
 ANALYSIS = ("sale", "return", "unmatched_return", "guest_return")
 COLUMNS = ("invoice", "stock_code", "description", "quantity", "invoice_date", "price", "customer_id", "country", "is_cancellation")
+TEXT_TIMESTAMP = "%d/%m/%Y %H:%M"
 TEXT_COLUMNS = ("Invoice", "StockCode", "Description", "Country")
 TABLE = """
 create schema if not exists {schema};
@@ -93,8 +94,17 @@ def as_numbers(column, integral):
     return numbers if integral else numbers.astype("float64")
 
 
+def day_first(value):
+    if not isinstance(value, str):
+        return value
+    try:
+        return datetime.strptime(value.strip(), TEXT_TIMESTAMP)
+    except ValueError:
+        return None
+
+
 def as_timestamps(column):
-    stamps = pd.to_datetime(column, errors="coerce")
+    stamps = pd.to_datetime(column.map(day_first), errors="coerce")
     return column if stamps.isna().sum() != column.isna().sum() else stamps
 
 
@@ -138,6 +148,8 @@ def transform(workbook, parquet):
         shutil.copy(workbook, work / "data" / "raw" / "online_retail_II.xlsx")
         shutil.copy(HERE / "config.toml", work / "config.toml")
         cfg = load_config(work / "config.toml")
+        reference_timestamp = ingest.as_timestamp
+        ingest.CONVERT["invoice_date"] = lambda value: reference_timestamp(day_first(value))
         ingest.run(cfg)
         clean.run(cfg)
         con = duckdb.connect(str(cfg.paths.database), read_only=True)
