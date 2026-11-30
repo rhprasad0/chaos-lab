@@ -16,7 +16,6 @@ import psycopg
 import contract
 
 HERE = Path(__file__).parent
-ANALYSIS = ("sale", "return", "unmatched_return", "guest_return")
 COLUMNS = ("invoice", "stock_code", "description", "quantity", "invoice_date", "price", "customer_id", "country", "is_cancellation")
 TEXT_TIMESTAMP = "%d/%m/%Y %H:%M"
 TEXT_COLUMNS = ("Invoice", "StockCode", "Description", "Country")
@@ -139,8 +138,10 @@ def extract(fetch, workbook, state):
 
 
 def transform(workbook, parquet):
-    from retail import clean, ingest
+    from retail import ingest
     from retail.config import load_config
+
+    import spark_clean
 
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
@@ -151,13 +152,14 @@ def transform(workbook, parquet):
         reference_timestamp = ingest.as_timestamp
         ingest.CONVERT["invoice_date"] = lambda value: reference_timestamp(day_first(value))
         ingest.run(cfg)
-        clean.run(cfg)
-        con = duckdb.connect(str(cfg.paths.database), read_only=True)
+        raw, lines = work / "raw.parquet", work / "lines"
+        with duckdb.connect(str(cfg.paths.database), read_only=True) as con:
+            con.execute(f"copy raw to '{raw}' (format parquet)")
+        spark_clean.run(raw, cfg, lines)
+        con = duckdb.connect()
         con.execute(f"""
             copy (
-                select invoice, stock_code, description, quantity, line_time as invoice_date, price,
-                       customer_id, country, is_cancel as is_cancellation
-                from lines where outcome in {ANALYSIS} order by raw_id
+                select {", ".join(COLUMNS)} from read_parquet('{lines}/*.parquet') order by raw_id
             ) to '{parquet}' (format parquet, compression zstd)
         """)
         return con.execute(f"select count(*) from read_parquet('{parquet}')").fetchone()[0]
