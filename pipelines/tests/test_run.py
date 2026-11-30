@@ -48,6 +48,8 @@ def run(tmp_path, fail_with):
         "EVENT_SOURCE": "chaos-lab.test",
         "LOG_GROUP": "/chaos-lab/test",
         "FAIL_WITH": fail_with,
+        "SSM_COMMAND_ID": "6c9316b6-1272-4779-b56d-99ab5054e6d9",
+        "AWS_SSM_INSTANCE_ID": "i-0123456789abcdef0",
     }
     result = subprocess.run(["bash", str(RUN)], env=env, capture_output=True, text=True)
     return result, (tmp_path / "calls").read_text().splitlines()
@@ -72,4 +74,8 @@ def test_failure_reports_failed_and_sends_the_output_tail(tmp_path, code):
     detail = json.loads(entry["Detail"])
     assert detail["exit_code"] == int(code)
     assert detail["log_group"] == "/chaos-lab/test"
+    assert detail["command_id"] == "6c9316b6-1272-4779-b56d-99ab5054e6d9"
+    assert detail["instance_id"] == "i-0123456789abcdef0"
+    assert detail["started_at"] <= detail["failed_at"]
+    assert detail["failed_at"].endswith("Z")
     assert "step=transform failed: KeyError: 'Price'" in detail["log_tail"]
