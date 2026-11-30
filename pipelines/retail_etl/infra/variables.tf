@@ -34,6 +34,12 @@ variable "package_path" {
   default     = "../build/etl.zip"
 }
 
+variable "spark_tarball_path" {
+  type        = string
+  description = "Spark release downloaded by fetch-spark.sh; mirrored to the artifact bucket so host bootstrap does not depend on archive.apache.org."
+  default     = "../.cache/spark.tgz"
+}
+
 variable "instance_type" {
   type        = string
   default     = "t3a.large"

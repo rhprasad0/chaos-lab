@@ -15,7 +15,8 @@ export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
 vpc="$(emulator_aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId')"
 subnet="$(emulator_aws ec2 describe-subnets --filters Name=vpc-id,Values="$vpc" --query 'Subnets[0].SubnetId')"
 database_group="$(emulator_aws ec2 describe-security-groups --filters Name=vpc-id,Values="$vpc" Name=group-name,Values=default --query 'SecurityGroups[0].GroupId')"
-args=(-var-file=emulator.tfvars -var "emulator_url=$url" -var "package_path=$infra/../build/etl.zip"
+echo spark >"$work/spark.tgz"
+args=(-var-file=emulator.tfvars -var "emulator_url=$url" -var "package_path=$infra/../build/etl.zip" -var "spark_tarball_path=$work/spark.tgz"
   -var "vpc_id=$vpc" -var "subnet_ids=[\"$subnet\"]" -var "db_security_group_id=$database_group" -input=false)
 terraform init -input=false >/dev/null
 terraform validate

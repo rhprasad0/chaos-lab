@@ -27,7 +27,7 @@ The cleaning rules come from
 [adwitiyashukla/online-retail-data-profiling-and-analysis](https://github.com/adwitiyashukla/online-retail-data-profiling-and-analysis)
 (MIT), fetched at a pinned commit by `package.sh`.
 
-- Build: `pipelines/retail_etl/package.sh` (needs `uv`).
+- Build: `pipelines/retail_etl/package.sh` (needs `uv`); before a real apply, `pipelines/retail_etl/fetch-spark.sh` downloads the Spark release that Terraform mirrors to the artifact bucket.
 - Deploy (by hand, never by the factory): in `pipelines/retail_etl/infra`,
   `terraform init -backend-config=backend.development.hcl` then
   `terraform apply -var-file=development.tfvars`.
