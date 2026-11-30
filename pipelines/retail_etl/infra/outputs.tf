@@ -1,5 +1,9 @@
-output "function_name" {
-  value = aws_lambda_function.etl.function_name
+output "instance_id" {
+  value = aws_instance.spark.id
+}
+
+output "run_now" {
+  value = "aws ssm send-command --region ${var.region} --cli-input-json '${jsonencode(local.send_command)}'"
 }
 
 output "alarm_topic_arn" {

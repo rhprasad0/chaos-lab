@@ -1,0 +1,57 @@
+#!/bin/bash
+set -euxo pipefail
+dnf install -y java-21-amazon-corretto-headless unzip
+fallocate -l 4G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile swap swap defaults 0 0' >>/etc/fstab
+cd /tmp
+curl -fsSL --retry 3 -o uv.tgz https://github.com/astral-sh/uv/releases/download/${uv_version}/uv-x86_64-unknown-linux-gnu.tar.gz
+echo "${uv_sha256}  uv.tgz" | sha256sum -c
+tar -xzf uv.tgz --strip-components=1 -C /usr/local/bin
+UV_PYTHON_INSTALL_DIR=/opt/python /usr/local/bin/uv venv --python 3.13 /opt/etl
+curl -fsSL --retry 3 -o spark.tgz https://archive.apache.org/dist/spark/spark-${spark_version}/spark-${spark_version}-bin-hadoop3.tgz
+echo "${spark_sha512}  spark.tgz" | sha512sum -c
+mkdir -p /opt/spark
+tar -xzf spark.tgz --strip-components=1 -C /opt/spark
+rm -f uv.tgz spark.tgz
+cat >/opt/spark/conf/spark-env.sh <<'ENV'
+SPARK_MASTER_HOST=127.0.0.1
+SPARK_LOCAL_IP=127.0.0.1
+SPARK_DAEMON_MEMORY=256m
+SPARK_WORKER_CORES=2
+SPARK_WORKER_MEMORY=${worker_memory}
+PYSPARK_PYTHON=/opt/etl/bin/python
+PYSPARK_DRIVER_PYTHON=/opt/etl/bin/python
+ENV
+echo 'spark.master spark://127.0.0.1:7077' >/opt/spark/conf/spark-defaults.conf
+cat >/etc/systemd/system/spark-master.service <<'UNIT'
+[Unit]
+Description=Spark standalone master
+After=network-online.target
+
+[Service]
+Environment=SPARK_HOME=/opt/spark
+ExecStart=/opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host 127.0.0.1 --port 7077
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat >/etc/systemd/system/spark-worker.service <<'UNIT'
+[Unit]
+Description=Spark standalone worker
+After=spark-master.service
+Requires=spark-master.service
+
+[Service]
+Environment=SPARK_HOME=/opt/spark
+ExecStart=/opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker --host 127.0.0.1 spark://127.0.0.1:7077
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now spark-master spark-worker

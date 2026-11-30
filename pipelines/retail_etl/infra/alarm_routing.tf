@@ -7,12 +7,11 @@ resource "aws_sns_topic_subscription" "email" {
 
 resource "aws_cloudwatch_event_rule" "failure" {
   name        = "${var.name}-failure"
-  description = "A failed asynchronous run of the retail ETL, with its error"
+  description = "A failed run of the retail ETL, with the tail of its output"
 
   event_pattern = jsonencode({
-    source      = ["lambda"]
-    detail-type = ["Lambda Function Invocation Result - Failure"]
-    detail      = { requestContext = { functionArn = [{ prefix = aws_lambda_function.etl.arn }] } }
+    source      = [local.event_source]
+    detail-type = ["Retail ETL Run Failed"]
   })
 }
 

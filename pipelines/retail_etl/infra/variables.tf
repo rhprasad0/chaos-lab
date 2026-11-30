@@ -25,7 +25,7 @@ variable "output_key" {
 
 variable "artifact_bucket" {
   type        = string
-  description = "Bucket that holds the Lambda zip, which is over the 50 MB direct-upload limit."
+  description = "Bucket that holds the ETL package the Spark host downloads on every run."
 }
 
 variable "package_path" {
@@ -34,9 +34,20 @@ variable "package_path" {
   default     = "../build/etl.zip"
 }
 
+variable "instance_type" {
+  type        = string
+  default     = "t3a.medium"
+  description = "x86_64 only: package.sh builds x86_64 wheels."
+}
+
+variable "spark_worker_memory" {
+  type    = string
+  default = "2g"
+}
+
 variable "subnet_ids" {
   type        = list(string)
-  description = "Private subnets with a route to RDS and to S3 (gateway endpoint or NAT)."
+  description = "Private subnets with a route to RDS and HTTPS egress (NAT); the Spark host goes in the first."
 }
 
 variable "vpc_id" {
@@ -45,7 +56,7 @@ variable "vpc_id" {
 
 variable "db_security_group_id" {
   type        = string
-  description = "The RDS instance's security group; the function's group gets an ingress rule on it."
+  description = "The RDS instance's security group; the ETL's group gets an ingress rule on it."
 }
 
 variable "db_host" {

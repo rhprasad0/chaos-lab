@@ -1,5 +1,5 @@
 locals {
-  diagnosis = "Function ${var.name}, logs ${aws_cloudwatch_log_group.etl.name} (the failing step logs 'step=<name> failed'), input s3://${var.bucket}/${var.input_key}, output s3://${var.bucket}/${var.output_key}, table ${var.db_name}.retail.transactions."
+  diagnosis = "Instance ${aws_instance.spark.id} runs SSM document ${aws_ssm_document.run.name}; output is in log group ${aws_cloudwatch_log_group.run.name}, one stream per command (the failing step logs 'step=<name> failed'), and every run is a row in ${var.db_name}.retail.etl_runs. Input s3://${var.bucket}/${var.input_key}, output s3://${var.bucket}/${var.output_key}, table ${var.db_name}.retail.transactions."
 }
 
 resource "aws_sns_topic" "alarms" {
@@ -9,9 +9,8 @@ resource "aws_sns_topic" "alarms" {
 resource "aws_cloudwatch_metric_alarm" "errors" {
   alarm_name          = "${var.name}-errors"
   alarm_description   = "The daily retail ETL failed. ${local.diagnosis}"
-  namespace           = "AWS/Lambda"
-  metric_name         = "Errors"
-  dimensions          = { FunctionName = aws_lambda_function.etl.function_name }
+  namespace           = local.metric_namespace
+  metric_name         = "Failed"
   statistic           = "Sum"
   period              = 3600
   evaluation_periods  = 1
@@ -24,7 +23,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
 
 resource "aws_cloudwatch_metric_alarm" "no_success" {
   alarm_name          = "${var.name}-no-success"
-  alarm_description   = "The daily retail ETL has not succeeded in 26 hours: the schedule, the function or its invocations are broken. ${local.diagnosis}"
+  alarm_description   = "The daily retail ETL has not succeeded in 26 hours: the schedule, the Spark host, SSM or the job is broken. ${local.diagnosis}"
   evaluation_periods  = 26
   datapoints_to_alarm = 26
   threshold           = 1
@@ -35,27 +34,15 @@ resource "aws_cloudwatch_metric_alarm" "no_success" {
 
   metric_query {
     id          = "successes"
-    expression  = "FILL(invocations, 0) - FILL(errors, 0)"
+    expression  = "FILL(succeeded, 0)"
     return_data = true
   }
 
   metric_query {
-    id = "invocations"
+    id = "succeeded"
     metric {
-      namespace   = "AWS/Lambda"
-      metric_name = "Invocations"
-      dimensions  = { FunctionName = aws_lambda_function.etl.function_name }
-      stat        = "Sum"
-      period      = 3600
-    }
-  }
-
-  metric_query {
-    id = "errors"
-    metric {
-      namespace   = "AWS/Lambda"
-      metric_name = "Errors"
-      dimensions  = { FunctionName = aws_lambda_function.etl.function_name }
+      namespace   = local.metric_namespace
+      metric_name = "Succeeded"
       stat        = "Sum"
       period      = 3600
     }
