@@ -15,9 +15,11 @@ The factory may not change `tests/`, `bin/`, `verify.sh` or `.github/`.
 
 ## Retail ETL
 
-`pipelines/retail_etl/` is the daily ETL that runs live in the development account: Lambda
-`chaos-lab-retail-etl` reads `s3://chaos-lab-903859731897/online-retail-ii/online_retail_II.xlsx` at
-06:00 UTC, writes `online-retail-ii/clean/online_retail_ii.parquet` and replaces
+`pipelines/retail_etl/` is the daily ETL that runs live in the development account on a single-node
+Spark standalone host (EC2 instance `chaos-lab-retail-etl`, set up by `infra/spark-host.sh.tftpl`). At
+06:00 UTC an EventBridge schedule sends the SSM document `chaos-lab-retail-etl`, which runs `run.sh`: it
+downloads the package and `spark-submit`s `job.py`, which reads `s3://chaos-lab-903859731897/online-retail-ii/online_retail_II.xlsx`,
+writes `online-retail-ii/clean/online_retail_ii.parquet` and replaces
 `chaos_lab.retail.transactions`. Two alarms (`-errors`, `-no-success`) publish to the
 `chaos-lab-retail-etl-alarms` topic; their descriptions say where to start looking.
 
@@ -35,9 +37,10 @@ The cleaning rules come from
 Every run is checked by the YAML data contracts in `pipelines/retail_etl/contracts/` (`input` on the parsed
 workbook, `output` on the loaded table before it commits). The parquet is written to `<OUTPUT_KEY>.staging`
 and copied to `OUTPUT_KEY` only after the commit, and each run, failed or not, is one row in
-`retail.etl_runs`. `DB_SCHEMA` (default `retail`) moves the table and ledger to another schema. A failed
-asynchronous run reaches GitHub as a `repository_dispatch` `etl-failure` event, its Lambda failure
-record as the payload, through the function's on-failure destination and EventBridge; deploy with
+`retail.etl_runs`. `DB_SCHEMA` (default `retail`) moves the table and ledger to another schema. `run.sh`
+reports every run as a `Succeeded` or `Failed` metric. A failed run also reaches GitHub as a
+`repository_dispatch` `etl-failure` event, with its exit code and output tail as the payload, through
+EventBridge. The `run_now` output starts a run by hand. Deploy with
 `-var github_dispatch_token=...` (a token with Contents read/write) and optionally `-var alarm_email=...`.
 
 Faults are applied by the host at run time and are never committed here.

@@ -16,11 +16,12 @@ provider "aws" {
     ec2        = var.emulator_url
     events     = var.emulator_url
     iam        = var.emulator_url
-    lambda     = var.emulator_url
     logs       = var.emulator_url
     s3         = var.emulator_url
+    scheduler  = var.emulator_url
     sns        = var.emulator_url
     sqs        = var.emulator_url
+    ssm        = var.emulator_url
     sts        = var.emulator_url
   }
 }
