@@ -19,6 +19,7 @@ rm -f uv.tgz spark.tgz
 cat >/opt/spark/conf/spark-env.sh <<'ENV'
 SPARK_MASTER_HOST=127.0.0.1
 SPARK_LOCAL_IP=127.0.0.1
+SPARK_LOCAL_DIRS=/var/tmp/spark
 SPARK_DAEMON_MEMORY=256m
 SPARK_WORKER_CORES=2
 SPARK_WORKER_MEMORY=${worker_memory}
@@ -26,6 +27,7 @@ PYSPARK_PYTHON=/opt/etl/bin/python
 PYSPARK_DRIVER_PYTHON=/opt/etl/bin/python
 ENV
 echo 'spark.master spark://127.0.0.1:7077' >/opt/spark/conf/spark-defaults.conf
+sed 's/^rootLogger.level = info/rootLogger.level = warn/' /opt/spark/conf/log4j2.properties.template >/opt/spark/conf/log4j2.properties
 cat >/etc/systemd/system/spark-master.service <<'UNIT'
 [Unit]
 Description=Spark standalone master

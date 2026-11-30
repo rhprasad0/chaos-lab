@@ -36,7 +36,7 @@ variable "package_path" {
 
 variable "instance_type" {
   type        = string
-  default     = "t3a.medium"
+  default     = "t3a.large"
   description = "x86_64 only: package.sh builds x86_64 wheels."
 }
 
