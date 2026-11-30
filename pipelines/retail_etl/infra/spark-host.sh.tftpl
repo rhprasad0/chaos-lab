@@ -11,7 +11,10 @@ curl -fsSL --retry 3 -o uv.tgz https://github.com/astral-sh/uv/releases/download
 echo "${uv_sha256}  uv.tgz" | sha256sum -c
 tar -xzf uv.tgz --strip-components=1 -C /usr/local/bin
 UV_PYTHON_INSTALL_DIR=/opt/python /usr/local/bin/uv venv --python 3.13 /opt/etl
-curl -fsSL --retry 3 -o spark.tgz https://archive.apache.org/dist/spark/spark-${spark_version}/spark-${spark_version}-bin-hadoop3.tgz
+for attempt in 1 2 3 4 5 6; do
+  aws s3 cp --region ${region} --only-show-errors ${spark_uri} spark.tgz && break
+  sleep 10
+done
 echo "${spark_sha512}  spark.tgz" | sha512sum -c
 mkdir -p /opt/spark
 tar -xzf spark.tgz --strip-components=1 -C /opt/spark

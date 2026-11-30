@@ -51,6 +51,12 @@ resource "aws_s3_object" "package" {
   source_hash = filemd5(var.package_path)
 }
 
+resource "aws_s3_object" "spark" {
+  bucket = var.artifact_bucket
+  key    = "chaos-lab/${var.name}/spark-4.2.1-bin-hadoop3.tgz"
+  source = var.spark_tarball_path
+}
+
 removed {
   from = aws_cloudwatch_log_group.etl
   lifecycle {
@@ -87,7 +93,7 @@ data "aws_iam_policy_document" "etl" {
   statement {
     sid       = "ReadPackage"
     actions   = ["s3:GetObject"]
-    resources = ["arn:${local.partition}:s3:::${aws_s3_object.package.bucket}/${aws_s3_object.package.key}"]
+    resources = [for o in [aws_s3_object.package, aws_s3_object.spark] : "arn:${local.partition}:s3:::${o.bucket}/${o.key}"]
   }
   dynamic "statement" {
     for_each = compact([aws_s3_object.package.kms_key_id])
@@ -179,7 +185,8 @@ resource "aws_instance" "spark" {
   user_data = templatefile("${path.module}/spark-host.sh.tftpl", {
     uv_version    = "0.12.5"
     uv_sha256     = "68a509da24b06b4223a1c0175fb5eb5bc79342b76cbeff0cfe51ac3f5b17b6b2"
-    spark_version = "4.2.1"
+    region        = var.region
+    spark_uri     = "s3://${aws_s3_object.spark.bucket}/${aws_s3_object.spark.key}"
     spark_sha512  = "2f76b113ebb2f3677766e38b6dc78f27756c5ae5a7c103f1a76dac523dba8e5f82077b7f480360391c0cceee79ad712d7843f23389fbfeb18bc018fb85e27866"
     worker_memory = var.spark_worker_memory
   })
