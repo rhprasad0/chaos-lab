@@ -137,6 +137,38 @@ def extract(fetch, workbook, state):
     return parse_workbook(workbook)
 
 
+RESENT_ROWS = """
+    with numbered as (
+        select raw_id, sheet, cast(invoice_date as date) as day,
+               row_number() over day_rows as position,
+               count(*) over whole_day as total,
+               max(raw_id) over whole_day - min(raw_id) over whole_day + 1 as span,
+               invoice_date - lag(invoice_date) over day_rows as delay,
+               struct_pack(invoice, stock_code, description, quantity, price, customer_id, country)
+                   is not distinct from lag(struct_pack(invoice, stock_code, description, quantity, price, customer_id, country)) over day_rows as same_line
+        from raw
+        window day_rows as (partition by sheet, cast(invoice_date as date) order by raw_id),
+               whole_day as (partition by sheet, cast(invoice_date as date))
+    ),
+    resent_days as (
+        select sheet, day from numbered
+        where position % 2 = 0
+        group by sheet, day
+        having bool_and(same_line and delay > interval 0 second) and count(distinct delay) = 1
+           and max(total) % 2 = 0 and max(span) = max(total)
+    )
+    select n.raw_id, n.day from numbered as n join resent_days as d on d.sheet = n.sheet and d.day = n.day
+    where n.position % 2 = 0
+"""
+
+
+def drop_resent_days(con):
+    resent = con.execute(RESENT_ROWS).fetchall()
+    if resent:
+        con.execute(f"delete from raw where raw_id in ({', '.join(str(raw_id) for raw_id, _ in resent)})")
+        log.warning("dropped %d re-sent rows from %s", len(resent), ", ".join(sorted({str(day) for _, day in resent})))
+
+
 def transform(workbook, parquet):
     from retail import ingest
     from retail.config import load_config
@@ -153,7 +185,8 @@ def transform(workbook, parquet):
         ingest.CONVERT["invoice_date"] = lambda value: reference_timestamp(day_first(value))
         ingest.run(cfg)
         raw, lines = work / "raw.parquet", work / "lines"
-        with duckdb.connect(str(cfg.paths.database), read_only=True) as con:
+        with duckdb.connect(str(cfg.paths.database)) as con:
+            drop_resent_days(con)
             con.execute(f"copy raw to '{raw}' (format parquet)")
         spark_clean.run(raw, cfg, lines)
         con = duckdb.connect()

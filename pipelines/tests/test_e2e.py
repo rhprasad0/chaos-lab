@@ -85,6 +85,45 @@ def unparseable_date(workbook, tmp_path_factory):
     return text_dates(workbook, tmp_path_factory.mktemp("garbled") / "online_retail_II.xlsx", garble=b"7")
 
 
+def resend_day(source, target, day):
+    row = re.compile(rb'<row r="(\d+)"[^>]*>(.*?)</row>', re.S)
+    stamp = re.compile(rb"<t>" + day.encode() + rb" (\d\d):(\d\d)</t>")
+
+    def renumbered(number, text):
+        body = re.sub(rb'(<c r="[A-Z]+)\d+"', lambda cell: b'%s%d"' % (cell.group(1), number), text)
+        return b'<row r="%d" spans="1:8">%s</row>' % (number, body)
+
+    def a_minute_later(found):
+        minutes = int(found.group(1)) * 60 + int(found.group(2)) + 1
+        return b"<t>%s %02d:%02d</t>" % (day.encode(), minutes // 60, minutes % 60)
+
+    def rewrite(data):
+        out, shift, last = [], 0, 0
+        for match in row.finditer(data):
+            out.append(data[last:match.start()])
+            last = match.end()
+            number = int(match.group(1)) + shift
+            out.append(renumbered(number, match.group(2)))
+            if stamp.search(match.group(2)):
+                shift += 1
+                out.append(renumbered(number + 1, stamp.sub(a_minute_later, match.group(2))))
+        out.append(data[last:])
+        return b"".join(out)
+
+    with zipfile.ZipFile(source) as zin, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item)
+            if item.filename.startswith("xl/worksheets/sheet"):
+                data = rewrite(data)
+            zout.writestr(item, data)
+    return target
+
+
+@pytest.fixture(scope="session")
+def resent_day(day_first_text, tmp_path_factory):
+    return resend_day(day_first_text, tmp_path_factory.mktemp("resent") / "online_retail_II.xlsx", "14/11/2011")
+
+
 @pytest.fixture(scope="session")
 def reference(tmp_path_factory):
     root = tmp_path_factory.mktemp("reference") / "src"
@@ -210,3 +249,16 @@ def test_a_failed_output_contract_keeps_the_previous_outputs(lab, workbook, monk
     assert table() == (1, "previous")
     [(status, step, *_rest, rows_loaded)] = ledger()
     assert (status, step, rows_loaded) == ("failed", "output_contract", None)
+
+
+def test_a_re_sent_day_is_dropped_and_the_output_matches_the_clean_workbook(lab, workbook, resent_day, tmp_path, caplog):
+    upload(lab, resent_day)
+    with caplog.at_level("WARNING", logger="retail_etl"):
+        assert invoke("resent") == {"cleaned": 1018816, "loaded": 1018816}
+    assert "re-sent" in caplog.text
+    query = f"select * from read_parquet('{published(lab, tmp_path)}') order by all"
+    resent_rows = duckdb.sql(query).fetchall()
+    upload(lab, workbook)
+    assert invoke("clean") == {"cleaned": 1018816, "loaded": 1018816}
+    assert resent_rows == duckdb.sql(query).fetchall()
+    assert {row[5] for row in ledger()} == {1067371, 1067371 + 3597}
