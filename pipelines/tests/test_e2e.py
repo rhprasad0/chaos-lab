@@ -85,6 +85,38 @@ def unparseable_date(workbook, tmp_path_factory):
     return text_dates(workbook, tmp_path_factory.mktemp("garbled") / "online_retail_II.xlsx", garble=b"7")
 
 
+def resend_day(source, target, serial):
+    row = re.compile(rb'<row r="\d+"[^>]*>.*?</row>', re.S)
+    stamp = re.compile(rb'(<c r="E\d+" s="1"><v>)(%d\.[0-9]+)(</v></c>)' % serial)
+    numbers = iter(range(1, 10**7))
+
+    def number(text, n):
+        return re.sub(rb'(<row r="|<c r="[A-Z]+)\d+"', lambda m: m.group(1) + b'%d"' % n, text)
+
+    def rewrite(match):
+        text = match.group(0)
+        shifted = stamp.search(text)
+        copies = [text]
+        if shifted:
+            later = stamp.sub(lambda m: m.group(1) + repr(float(m.group(2)) + 1 / 1440).encode() + m.group(3), text)
+            copies.append(later)
+        return b"".join(number(copy, next(numbers)) for copy in copies)
+
+    with zipfile.ZipFile(source) as zin, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item)
+            if item.filename == "xl/worksheets/sheet2.xml":
+                data = row.sub(rewrite, data)
+                data = re.sub(rb'<dimension ref="A1:H\d+"/>', b'<dimension ref="A1:H%d"/>' % (next(numbers) - 1), data)
+            zout.writestr(item, data)
+    return target
+
+
+@pytest.fixture(scope="session")
+def resent_day(workbook, tmp_path_factory):
+    return resend_day(workbook, tmp_path_factory.mktemp("resent") / "online_retail_II.xlsx", 40861)
+
+
 @pytest.fixture(scope="session")
 def reference(tmp_path_factory):
     root = tmp_path_factory.mktemp("reference") / "src"
@@ -210,3 +242,15 @@ def test_a_failed_output_contract_keeps_the_previous_outputs(lab, workbook, monk
     assert table() == (1, "previous")
     [(status, step, *_rest, rows_loaded)] = ledger()
     assert (status, step, rows_loaded) == ("failed", "output_contract", None)
+
+
+def test_a_resent_day_is_dropped_and_logged_and_the_output_matches_the_clean_workbook(lab, workbook, resent_day, tmp_path, caplog):
+    upload(lab, resent_day)
+    with caplog.at_level("WARNING", logger="retail_etl"):
+        assert invoke("resent") == {"cleaned": 1018816, "loaded": 1018816}
+    assert any("3597" in message and "2011-11-14" in message for message in caplog.messages)
+    query = f"select * from read_parquet('{published(lab, tmp_path)}') order by all"
+    resent_rows = duckdb.sql(query).fetchall()
+    upload(lab, workbook)
+    assert invoke("clean") == {"cleaned": 1018816, "loaded": 1018816}
+    assert resent_rows == duckdb.sql(query).fetchall()

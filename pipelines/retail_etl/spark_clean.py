@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 
@@ -7,6 +8,8 @@ from pyspark.sql import functions as F
 KEY = ("invoice", "stock_code", "description", "quantity", "invoice_date", "price", "customer_id", "country")
 OUTPUT = ("raw_id", "invoice", "stock_code", "description", "quantity", "line_time as invoice_date", "price",
           "customer_id", "country", "is_cancel as is_cancellation")
+RESEND_SHIFT = "interval 1 minute"
+log = logging.getLogger("retail_etl")
 ANALYSIS = ("sale", "return", "unmatched_return", "guest_return")
 
 
@@ -57,10 +60,11 @@ def code_types(spark, cfg):
 
 def flags(spark):
     same = " and ".join(f"earlier.{c} <=> later.{c}" for c in KEY)
+    same_but_time = " and ".join(f"earlier.{c} <=> later.{c}" for c in KEY if c != "invoice_date")
     key = ", ".join(KEY)
     spark.sql(f"""
         with numbered as (
-            select raw_id, sheet, {key},
+            select raw_id, sheet, to_date(invoice_date) as day, {key},
                    row_number() over (partition by sheet, {key} order by raw_id) as copy_number
             from raw
         ),
@@ -70,15 +74,42 @@ def flags(spark):
             join numbered as earlier
                 on earlier.sheet < later.sheet and earlier.copy_number = later.copy_number and {same}
         ),
+        resent_copies as (
+            select later.raw_id, later.sheet, later.day
+            from numbered as later
+            join numbered as earlier
+                on earlier.sheet = later.sheet and earlier.copy_number = later.copy_number
+                and earlier.invoice_date = later.invoice_date - {RESEND_SHIFT} and {same_but_time}
+        ),
+        day_rows as (
+            select sheet, day, count(*) as total from numbered group by sheet, day
+        ),
+        resent_days as (
+            select c.sheet, c.day
+            from resent_copies as c
+            join day_rows as d on d.sheet = c.sheet and d.day = c.day
+            group by c.sheet, c.day, d.total
+            having count(*) * 2 >= d.total
+        ),
+        resent as (
+            select c.raw_id from resent_copies as c join resent_days as d on d.sheet = c.sheet and d.day = c.day
+        ),
         remaining as (
             select r.raw_id, row_number() over (partition by {", ".join(f"r.{c}" for c in KEY)} order by r.raw_id) as copy_number
             from raw as r left anti join overlap as o on o.raw_id = r.raw_id
         )
-        select r.raw_id, o.raw_id is not null as is_overlap, coalesce(m.copy_number > 1, false) as is_duplicate
+        select r.raw_id, o.raw_id is not null as is_overlap, x.raw_id is not null as is_resent,
+               coalesce(m.copy_number > 1, false) or x.raw_id is not null as is_duplicate
         from raw as r
         left join overlap as o on o.raw_id = r.raw_id
+        left join resent as x on x.raw_id = r.raw_id
         left join remaining as m on m.raw_id = r.raw_id
     """).createOrReplaceTempView("flags")
+    for day, dropped in spark.sql(
+        "select cast(to_date(r.invoice_date) as string), count(*) from raw as r join flags as f on f.raw_id = r.raw_id "
+        "where f.is_resent group by 1 order by 1"
+    ).collect():
+        log.warning("dropped %s rows re-sent from %s", dropped, day)
 
 
 def classified(spark, cfg):
